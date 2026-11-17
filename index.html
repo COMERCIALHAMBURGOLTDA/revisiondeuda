@@ -506,6 +506,17 @@
     font-size:12.5px; font-weight:600; color:var(--accent-dark);
   }
   .modal-select-bar .reset-btn{margin-left:auto;}
+  .mora-explain{
+    padding:10px 20px 12px; background:#f8fbff;
+    border-bottom:1px solid #d0e7ff;
+    font-size:12px; line-height:1.6; color:#34516f;
+  }
+  .mora-explain strong{color:#183c60;}
+  .mora-explain .mora-calculation{font-weight:600; margin-top:2px;}
+  .mora-explain .mora-refs{margin-top:2px; color:#4a6073; overflow-wrap:anywhere;}
+  .mora-explain details{margin-top:3px;}
+  .mora-explain summary{cursor:pointer; color:var(--accent-dark); font-weight:600;}
+  .mora-explain .mora-full-list{margin-top:3px; overflow-wrap:anywhere;}
   .factura-row-selectable{cursor:pointer;}
   .factura-row-selectable.selected td{background:#eef6ff;}
   .factura-row-selectable input[type=checkbox]{cursor:pointer;}
@@ -546,9 +557,40 @@
     font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.03em;
     color:var(--ink-dim);
   }
-  .tree-col-headers .col-right{display:flex; align-items:center; gap:10px;}
-  .tree-col-headers .col-dias{width:52px; text-align:center;}
-  .tree-col-headers .col-monto{min-width:120px; text-align:right;}
+  /* Columnas comunes al encabezado y a todas las filas: el indicador queda centrado. */
+  .tree-col-headers .col-right,
+  .tree-comuna-head .amount-group,
+  .tree-direccion-row .amount-group{
+    display:grid;
+    grid-template-columns:115px 140px;
+    align-items:center;
+    column-gap:10px;
+    flex-shrink:0;
+  }
+  .tree-col-headers .col-dias{text-align:center;}
+  .tree-col-headers .col-monto{text-align:right;}
+  .tree-comuna-head .amount-group > .dias-badge,
+  .tree-direccion-row .amount-group > .dias-badge{
+    justify-self:center;
+    text-align:center;
+  }
+  .tree-comuna-head .amount-group > .amount,
+  .tree-direccion-row .amount-group > .damount{
+    justify-self:end;
+    text-align:right;
+  }
+  @media(max-width:640px){
+    .tree-col-headers .col-right,
+    .tree-comuna-head .amount-group,
+    .tree-direccion-row .amount-group{
+      grid-template-columns:80px 112px;
+      column-gap:6px;
+    }
+    .tree-comuna-head .name, .tree-direccion-row .dname{
+      min-width:0;
+      overflow-wrap:anywhere;
+    }
+  }
   .modal-total{
     display:flex; justify-content:space-between; align-items:center;
     padding:14px 22px; border-top:2px solid var(--border-strong);
@@ -785,7 +827,7 @@
               <th data-key="NUMERO">N&deg; Doc</th>
               <th data-key="EMISION">Emisión</th>
               <th data-key="PRI_VENCIM">Vencimiento</th>
-              <th data-key="DIAS_MOR" class="num">Días</th>
+              <th data-key="DIAS_MOR" class="num">Días morosidad</th>
               <th data-key="TOTAL" class="num">Total</th>
               <th data-key="SALDO_VENC" class="num">Saldo Venc.</th>
               <th data-key="MOROSIDAD">Morosidad</th>
@@ -841,6 +883,15 @@
         <span id="facturaSelectAvg" class="dias-badge" style="background:var(--accent); color:#fff;"></span>
         <button class="reset-btn" id="facturaSelectClear" style="padding:4px 12px; font-size:11.5px;">Limpiar selección</button>
       </div>
+      <div class="mora-explain" id="facturaMoraExplain" aria-live="polite">
+        <div><strong>Promedio de la selección manual:</strong> se consideran <strong>todas las facturas marcadas</strong>, aunque tengan saldo vencido $0. Es distinto del promedio del <strong>resumen por comuna / dirección</strong>, que solo considera facturas con saldo vencido mayor que $0.</div>
+        <div class="mora-calculation" id="facturaMoraCalculation"></div>
+        <div class="mora-refs" id="facturaMoraRefs"></div>
+        <details id="facturaMoraDetails" style="display:none;">
+          <summary>Ver facturas incluidas en la selección</summary>
+          <div class="mora-full-list" id="facturaMoraFullList"></div>
+        </details>
+      </div>
       <div class="modal-body" id="facturaModalBody" style="padding:0 20px 20px;">
         <table class="matrix-table" style="width:100%;">
           <thead>
@@ -848,7 +899,7 @@
               <th style="width:30px;"><input type="checkbox" id="facturaSelectAll" title="Seleccionar todas"></th>
               <th class="row-head">N&deg; Doc</th>
               <th>Emisión</th>
-              <th>Días</th>
+              <th title="Días de morosidad informados en Google Sheets">Días morosidad</th>
               <th>Total</th>
               <th>Saldo Venc.</th>
             </tr>
@@ -1856,7 +1907,7 @@ function openCadenaModal(cadena){
   document.getElementById('cadenaModalHeader').style.background = color;
   document.getElementById('cadenaModalTitle').textContent = `Detalle ${cadena} · Comuna / Dirección`;
   document.getElementById('cadenaModalSub').textContent =
-    `${rows.length} facturas · suma Deuda Total (SALDO_DOCU) y días de mora promedio por dirección`;
+    `${rows.length} facturas · deuda total (SALDO_DOCU) · promedio de morosidad solo con facturas con SALDO_VENC > $0`;
 
   // Agrupar por comuna -> direccion, acumulando deuda y cantidad de facturas.
   // El promedio de dias de mora SOLO considera facturas con SALDO_VENC > 0
@@ -1880,16 +1931,18 @@ function openCadenaModal(cadena){
       const direcciones = Object.entries(porComuna[com])
         .map(([dir,d])=>({
           dir, deuda:d.deuda, facturas:d.facturas,
-          diasProm: d.facturasVenc>0 ? Math.round(d.diasSumVenc/d.facturasVenc) : 0
+          diasSumVenc:d.diasSumVenc, facturasVenc:d.facturasVenc,
+          diasProm: d.facturasVenc>0 ? Math.round(d.diasSumVenc/d.facturasVenc) : null
         }))
         .sort((a,b)=>b.deuda-a.deuda);
 
       const total = direcciones.reduce((a,d)=>a+d.deuda,0);
       const diasSumTotal = Object.values(porComuna[com]).reduce((a,d)=>a+d.diasSumVenc,0);
       const facturasVencTotal = Object.values(porComuna[com]).reduce((a,d)=>a+d.facturasVenc,0);
-      const diasProm = facturasVencTotal>0 ? Math.round(diasSumTotal/facturasVencTotal) : 0;
+      const facturasTotal = direcciones.reduce((a,d)=>a+d.facturas,0);
+      const diasProm = facturasVencTotal>0 ? Math.round(diasSumTotal/facturasVencTotal) : null;
 
-      return {comuna:com, direcciones, total, diasProm};
+      return {comuna:com, direcciones, total, diasProm, diasSumTotal, facturasVencTotal, facturasTotal};
     })
     .sort((a,b)=>b.total-a.total);
 
@@ -1900,7 +1953,7 @@ function openCadenaModal(cadena){
     <div class="tree-col-headers">
       <span>Comuna / Dirección</span>
       <span class="col-right">
-        <span class="col-dias">Días prom.</span>
+        <span class="col-dias">Morosidad prom.</span>
         <span class="col-monto">Deuda Total</span>
       </span>
     </div>`;
@@ -1909,7 +1962,7 @@ function openCadenaModal(cadena){
       <div class="tree-comuna-head" data-idx="${i}">
         <span class="name"><span class="caret">&#9656;</span>${c.comuna}</span>
         <span class="amount-group">
-          <span class="dias-badge">&#8960; ${c.diasProm}d</span>
+          <span class="dias-badge" title="Morosidad promedio: ${c.facturasVencTotal} de ${c.facturasTotal} facturas con saldo vencido mayor a $0. ${c.facturasVencTotal ? c.diasSumTotal+' días ÷ '+c.facturasVencTotal : 'Sin facturas vencidas para el cálculo'}">&#8960; ${c.diasProm===null?'—':c.diasProm+'d'}</span>
           <span class="amount">${money(c.total)}</span>
         </span>
       </div>
@@ -1918,7 +1971,7 @@ function openCadenaModal(cadena){
           <div class="tree-direccion-row" data-cadena="${cadena}" data-comuna="${c.comuna}" data-dir="${d.dir.replace(/"/g,'&quot;')}" style="cursor:pointer;">
             <span class="dname">${d.dir}</span>
             <span class="amount-group">
-              <span class="dias-badge">&#8960; ${d.diasProm}d</span>
+              <span class="dias-badge" title="Morosidad promedio: ${d.facturasVenc} de ${d.facturas} facturas con saldo vencido mayor a $0. ${d.facturasVenc ? d.diasSumVenc+' días ÷ '+d.facturasVenc : 'Sin facturas vencidas para el cálculo'}">&#8960; ${d.diasProm===null?'—':d.diasProm+'d'}</span>
               <span class="damount">${money(d.deuda)}</span>
             </span>
           </div>
@@ -1974,11 +2027,11 @@ function openFacturaModal(cadena, comuna, direccion){
   document.getElementById('facturaModalTbody').innerHTML = ordenadas.map((r,i)=>{
     const sev = severityInfo(r.MOROSIDAD);
     return `
-    <tr class="factura-row-selectable" data-idx="${i}" data-dias="${r.DIAS_MOR||0}">
+    <tr class="factura-row-selectable" data-idx="${i}" data-dias="${Number(r.DIAS_MOR||0)}" data-saldo-venc="${Number(r.SALDO_VENC||0)}" data-numero="${escapeHTML(r.NUMERO)}">
       <td><input type="checkbox" class="factura-row-check" data-idx="${i}"></td>
       <td class="row-head">${r.NUMERO}</td>
       <td>${fechaDMA(r.EMISION)}</td>
-      <td class="dias-num ${sev.cls}" style="font-weight:700;">${r.DIAS_MOR}</td>
+      <td class="dias-num ${sev.cls}" style="font-weight:700;" title="Días de morosidad informados en Sheets. Si marcas esta factura, se incluye en el promedio manual aunque su saldo vencido sea $0.">${r.DIAS_MOR}</td>
       <td>${money(r.TOTAL)}</td>
       <td>${money(r.SALDO_VENC)}</td>
     </tr>`;
@@ -1999,27 +2052,56 @@ function setupFacturaSelection(){
   const selectBar = document.getElementById('facturaModalSelectBar');
   const countEl = document.getElementById('facturaSelectCount');
   const avgEl = document.getElementById('facturaSelectAvg');
+  const calculationEl = document.getElementById('facturaMoraCalculation');
+  const refsEl = document.getElementById('facturaMoraRefs');
+  const detailsEl = document.getElementById('facturaMoraDetails');
+  const fullListEl = document.getElementById('facturaMoraFullList');
   const selectAll = document.getElementById('facturaSelectAll');
   const clearBtn = document.getElementById('facturaSelectClear');
 
   selectAll.checked = false;
 
   function updateSummary(){
-    const checked = tbody.querySelectorAll('.factura-row-check:checked');
-    if(checked.length === 0){
-      selectBar.style.display = 'none';
-      return;
+    const allRows = [...tbody.querySelectorAll('.factura-row-selectable')];
+    const checkedRows = allRows.filter(tr=>tr.querySelector('.factura-row-check').checked);
+    const hasSelection = checkedRows.length > 0;
+    const plural = (n, uno, varios)=>n===1 ? uno : varios;
+    const fmt = tr=>`N° ${tr.dataset.numero} (${Number(tr.dataset.dias||0)} días; ${Number(tr.dataset.saldoVenc||0)>0?'con saldo vencido':'saldo vencido $0'})`;
+
+    // Regla ORIGINAL de la selección manual: entran todas las facturas marcadas.
+    // No se aplica el filtro SALDO_VENC > 0 que sí corresponde al resumen por comuna/dirección.
+    selectBar.style.display = hasSelection ? 'flex' : 'none';
+    if(hasSelection){
+      const dias = checkedRows.map(tr=>Number(tr.dataset.dias||0));
+      const diasSum = dias.reduce((a,d)=>a+d,0);
+      const avgExact = diasSum/dias.length;
+      const avg = Math.round(avgExact); // Redondeo original de la barra de selección.
+      const promedioExacto = avgExact.toLocaleString('es-CL', {maximumFractionDigits:2});
+      countEl.textContent = `${checkedRows.length} ${plural(checkedRows.length,'factura seleccionada','facturas seleccionadas')}`;
+      avgEl.textContent = `⌀ ${avg} días promedio`;
+      calculationEl.textContent = `Se incluyen ${checkedRows.length} de ${checkedRows.length} ${plural(checkedRows.length,'factura marcada','facturas marcadas')}: ${dias.join(' + ')} = ${diasSum} días ÷ ${checkedRows.length} = ${promedioExacto} días${avgExact === avg ? '.' : ` (se muestra ${avg} por redondeo).`}`;
+      if(checkedRows.length <= 4){
+        refsEl.textContent = `Facturas incluidas: ${checkedRows.map(fmt).join(', ')}.`;
+        detailsEl.style.display = 'none';
+        detailsEl.open = false;
+      } else {
+        refsEl.textContent = `Las ${checkedRows.length} facturas seleccionadas se incluyen, tengan o no saldo vencido.`;
+        fullListEl.textContent = `Facturas incluidas: ${checkedRows.map(fmt).join(', ')}.`;
+        detailsEl.style.display = 'block';
+      }
+    } else {
+      calculationEl.textContent = 'Marca una o más facturas para calcular el promedio de sus días de morosidad.';
+      refsEl.textContent = 'En la selección manual se utilizan todas las facturas marcadas, incluso las que tienen saldo vencido $0.';
+      detailsEl.style.display = 'none';
+      detailsEl.open = false;
     }
-    selectBar.style.display = 'flex';
-    const dias = [...checked].map(c=> Number(c.closest('tr').dataset.dias||0));
-    const avg = Math.round(dias.reduce((a,d)=>a+d,0) / dias.length);
-    countEl.textContent = `${checked.length} factura${checked.length===1?'':'s'} seleccionada${checked.length===1?'':'s'}`;
-    avgEl.textContent = `⌀ ${avg} días promedio`;
+    selectAll.indeterminate = hasSelection && checkedRows.length < allRows.length;
+    selectAll.checked = hasSelection && checkedRows.length === allRows.length;
   }
 
   tbody.querySelectorAll('.factura-row-selectable').forEach(tr=>{
     tr.addEventListener('click', (e)=>{
-      if(e.target.type === 'checkbox') return; // el propio checkbox ya maneja su cambio
+      if(e.target.type === 'checkbox') return;
       const cb = tr.querySelector('.factura-row-check');
       cb.checked = !cb.checked;
       tr.classList.toggle('selected', cb.checked);
@@ -2035,9 +2117,10 @@ function setupFacturaSelection(){
   });
 
   selectAll.onclick = ()=>{
+    const desired = selectAll.checked;
     tbody.querySelectorAll('.factura-row-check').forEach(cb=>{
-      cb.checked = selectAll.checked;
-      cb.closest('tr').classList.toggle('selected', cb.checked);
+      cb.checked = desired;
+      cb.closest('tr').classList.toggle('selected', desired);
     });
     updateSummary();
   };
