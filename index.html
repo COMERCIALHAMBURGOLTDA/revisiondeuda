@@ -122,6 +122,8 @@
     transition:all .12s ease;
   }
   .reset-btn:hover{border-color:var(--accent); color:var(--accent); background:#f0f7ff;}
+  .detail-export-btn{background:#107c41;color:#fff;border-color:#107c41;}
+  .detail-export-btn:hover:not(:disabled){background:#086432;color:#fff;border-color:#086432;}
   .reset-btn:disabled{opacity:.4; cursor:default; border-color:var(--border); color:var(--ink-faint); background:var(--card);}
   .meta{font-size:11.5px; color:var(--ink-faint); font-family:var(--font-mono);}
 
@@ -356,6 +358,54 @@
 
   /* Table */
   .table-wrap{overflow-x:auto; max-height:480px; overflow-y:auto;}
+  /* Desplazamiento superior sincronizado; el encabezado queda fijo en la tabla. */
+  .table-scroll-top{overflow-x:auto; overflow-y:hidden; height:20px; margin-bottom:4px; scrollbar-color:#8a8987 #f2f1ef;}
+  .table-scroll-top[hidden]{display:none;}
+  .table-scroll-top > div{height:1px;}
+  .anchored-table{max-height:min(65vh,560px); position:relative;}
+  .anchored-table thead th{position:sticky; top:0; z-index:3; background:#f3f9ff; box-shadow:0 1px 0 var(--border-strong);}
+  .anchored-table table{border-collapse:separate; border-spacing:0;}
+  .anchored-table .matrix-table th,.anchored-table .matrix-table td{border-left:0; border-top:0;}
+  .anchored-table .matrix-table th:first-child,.anchored-table .matrix-table td:first-child{border-left:1px solid var(--border);}
+
+  /* Una sola barra horizontal (superior); se conserva la vertical del cuerpo. */
+  .anchored-table-clip{overflow:hidden; min-width:0;}
+  .anchored-table::-webkit-scrollbar:horizontal{height:0;}
+
+  /* Columnas inmovilizadas: indicador de morosidad + cliente, y fecha histórica. */
+  #detailTable{--severity-width:4px;}
+  #detailTable tr > :first-child{
+    width:var(--severity-width); min-width:var(--severity-width); max-width:var(--severity-width);
+    padding:0; position:sticky; left:0;
+  }
+  #detailTable thead th:nth-child(2),#detailTable tbody td.entity-cell{
+    position:sticky; left:var(--severity-width);
+    box-shadow:1px 0 0 var(--border-strong);
+  }
+  #detailTable tbody td.severity-bar,#detailTable tbody td.entity-cell{
+    z-index:2; background:#fff;
+  }
+  #detailTable tbody tr:nth-child(even) td.severity-bar,
+  #detailTable tbody tr:nth-child(even) td.entity-cell{background:#fafbfc;}
+  #detailTable tbody tr:hover td.severity-bar,
+  #detailTable tbody tr:hover td.entity-cell{background:#eef6ff;}
+  #historicoTable thead th:first-child,#historicoTable tbody td.row-head{
+    position:sticky; left:0;
+  }
+  #historicoTable tbody td.row-head{
+    z-index:2; background:#faf9f8; box-shadow:1px 0 0 var(--border-strong);
+  }
+  #historicoTable tbody tr:hover td.row-head{background:#eef6ff;}
+  #detailTable thead th:first-child,#detailTable thead th:nth-child(2),
+  #historicoTable thead th:first-child{
+    z-index:5; background:#f3f9ff;
+    box-shadow:1px 0 0 var(--border-strong),0 1px 0 var(--border-strong);
+  }
+  @media(max-width:800px){
+    #detailTable tbody td.entity-cell{max-width:42vw; white-space:normal; overflow-wrap:anywhere;}
+  }
+
+
 
   /* ===== Matrix table (morosidad x condicion) ===== */
   .matrix-table{width:100%; border-collapse:collapse; font-size:13.5px;}
@@ -809,6 +859,8 @@
       <div id="detailActiveFilters" style="display:none; margin-bottom:12px; flex-wrap:wrap; gap:6px; align-items:center;"></div>
       <div class="controls">
         <input type="text" id="searchBox" placeholder="Buscar entidad, nombre o número...">
+        <button type="button" class="reset-btn detail-export-btn" id="exportDetailBtn" disabled>&#8595; Descargar Excel</button>
+        <span id="exportDetailCount" class="meta" aria-live="polite"></span>
         <span id="cadenaDetailBtns" style="display:none; gap:10px;">
           <button class="cadena-detail-btn" data-cadena="TREBOL" style="background:#107c10;">&#128717; Detalle TREBOL</button>
           <button class="cadena-detail-btn" data-cadena="LILY" style="background:#2266d3;">&#128717; Detalle LILY</button>
@@ -816,7 +868,9 @@
           <button class="cadena-detail-btn" data-cadena="SUPER 9" style="background:#8b5cf6;">&#128717; Detalle SUPER 9</button>
         </span>
       </div>
-      <div class="table-wrap">
+      <div class="table-scroll-top" id="detailScrollTop" tabindex="0" role="region" aria-label="Desplazamiento horizontal del detalle de facturas" hidden><div></div></div>
+      <div class="anchored-table-clip">
+      <div class="table-wrap anchored-table" id="detailScrollBody">
         <table id="detailTable">
           <thead>
             <tr>
@@ -838,17 +892,21 @@
           <tbody id="tableBody"></tbody>
         </table>
       </div>
+      </div>
     </div>
 
 
     <div class="card table-card">
       <div class="card-title">Histórico de cierres</div>
       <div class="card-sub">Evolución de deuda por condición de pago, con variación % respecto al período anterior</div>
-      <div class="table-wrap" style="max-height:none;">
+      <div class="table-scroll-top" id="historicoScrollTop" tabindex="0" role="region" aria-label="Desplazamiento horizontal del histórico de cierres" hidden><div></div></div>
+      <div class="anchored-table-clip">
+      <div class="table-wrap anchored-table" id="historicoScrollBody">
         <table class="matrix-table" id="historicoTable" style="width:100%;">
           <thead id="historicoThead"></thead>
           <tbody id="historicoTbody"></tbody>
         </table>
+      </div>
       </div>
     </div>
 
@@ -1065,10 +1123,27 @@ function parsePercentField(s){
 
 /* La hoja de historico repite la columna 'VAR' varias veces (una por cada
    condicion de pago). Cada 'VAR' se renombra segun la columna que la precede,
-   para poder distinguirlas: VAR_CREDITO ACS, VAR_TOTAL CHEQUES, etc. */
+   para poder distinguirlas: VAR_CREDITO ACS, VAR_CHEQUES POR RETIRAR, etc. */
+const HISTORICO_CHEQUE_KEYS = new Set(['CHEQUES POR RETIRAR','CHEQUES EN CARTERA']);
+function normalizeHistoricoHeader(h){
+  const header=String(h??'').replace(/[\uFEFF\u200B-\u200D]/g,'').replace(/\s+/g,' ').trim().toUpperCase();
+  const compact=header.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]/g,'');
+  if(['DEUDASUPER9','SUPER9','SUPERMERCADO9','DEUDASUPERMERCADO9','SUPERMERCADOSUPER9','DEUDASUPERMERCADOSUPER9','SALDOSUPER9','DEUDASUPER9SPA','SUPER9DEUDA'].includes(compact)) return 'DEUDA SUPER 9';
+  return header;
+}
+function parseHistoricalOptionalMoney(v){
+  const amount=String(v??'').replace(/,/g,'').replace(/\$/g,'').trim();
+  return amount!=='' && Number.isFinite(Number(amount)) ? Number(amount) : null;
+}
 function csvToHistorico(csvText){
   const rows = parseCSV(csvText);
-  const rawHeaders = rows[0].map(h=>String(h).replace(/^\uFEFF/, '').replace(/\s+/g,' ').trim().toUpperCase());
+  if(!rows.length) return [];
+  const rawHeaders = rows[0].map(normalizeHistoricoHeader);
+  // Compatibilidad con la estructura anterior mientras Sheets publica el cambio.
+  if(!rawHeaders.includes('CHEQUES POR RETIRAR')){
+    const oldIndex = rawHeaders.indexOf('TOTAL CHEQUES');
+    if(oldIndex !== -1) rawHeaders[oldIndex] = 'CHEQUES POR RETIRAR';
+  }
 
   const headers = [];
   for(let i=0; i<rawHeaders.length; i++){
@@ -1079,7 +1154,7 @@ function csvToHistorico(csvText){
     }
   }
 
-  const moneyCols = new Set(['CREDITO ACS','TOTAL CHEQUES','CREDITO DE CONFIANZA','CONTADO','FUNCIONARIO HAMBURGO','AÑADIR CONDICION','DEU-BAGLEY','TOTAL DEUDA','DEUDA AMAR','DEUDA LILY','DEUDA ELTIT','DEUDA SUPER 9','DIFERENCIA']);
+  const moneyCols = new Set(['CREDITO ACS','CHEQUES POR RETIRAR','CHEQUES EN CARTERA','CREDITO DE CONFIANZA','CONTADO','FUNCIONARIO HAMBURGO','AÑADIR CONDICION','DEU-BAGLEY','TOTAL DEUDA','DEUDA AMAR','DEUDA LILY','DEUDA ELTIT','DEUDA SUPER 9','DIFERENCIA']);
 
   return rows.slice(1).map(r=>{
     const rec = {};
@@ -1088,7 +1163,18 @@ function csvToHistorico(csvText){
       if(h === 'FECHA'){
         rec[h] = ddmmyyyyToISO(v);
       } else if(h.startsWith('VAR_')){
-        rec[h] = parsePercentField(v);
+        if(HISTORICO_CHEQUE_KEYS.has(h.slice(4))){
+          const percent = String(v).trim().replace(/%$/, '').trim().replace(',', '.');
+          rec[h] = percent !== '' && Number.isFinite(Number(percent)) ? Number(percent) : null;
+        } else {
+          rec[h] = parsePercentField(v);
+        }
+      } else if(h==='DEUDA SUPER 9'){
+        const amount=parseHistoricalOptionalMoney(v);
+        // Si existe más de un encabezado equivalente, un vacío no borra un dato válido.
+        if(Number.isFinite(amount) || !Number.isFinite(rec[h])) rec[h]=amount;
+      } else if(HISTORICO_CHEQUE_KEYS.has(h)){
+        rec[h] = parseHistoricalOptionalMoney(v);
       } else if(moneyCols.has(h)){
         rec[h] = parseMoneyField(v);
       } else {
@@ -1197,6 +1283,33 @@ function moneyShort(n){
   return '$' + Math.round(num).toLocaleString('es-CL');
 }
 
+function setupTopTableScroll(topId, bodyId, tableId){
+  const top=document.getElementById(topId), body=document.getElementById(bodyId), table=document.getElementById(tableId);
+  if(!top || !body || !table) return;
+  const refresh=()=>{
+    const overflow=Math.max(0,body.scrollWidth-body.clientWidth);
+    // En motores sin ::-webkit-scrollbar:horizontal, recorta solo la barra inferior nativa.
+    const bottomBar=overflow>1 ? Math.max(0,body.offsetHeight-body.clientHeight) : 0;
+    const clipMargin=bottomBar ? `-${bottomBar}px` : '0px';
+    if(body.style.marginBottom!==clipMargin) body.style.marginBottom=clipMargin;
+    top.hidden=overflow<=1;
+    if(overflow>1){
+      // Compensa el ancho de la barra vertical para que ambos extremos coincidan.
+      top.firstElementChild.style.width=(top.clientWidth+overflow)+'px';
+      top.scrollLeft=body.scrollLeft;
+    }
+  };
+  top.addEventListener('scroll',()=>{if(body.scrollLeft!==top.scrollLeft) body.scrollLeft=top.scrollLeft;});
+  body.addEventListener('scroll',()=>{if(top.scrollLeft!==body.scrollLeft) top.scrollLeft=body.scrollLeft;});
+  if(typeof ResizeObserver!=='undefined'){
+    const observer=new ResizeObserver(refresh);
+    observer.observe(body); observer.observe(table);
+  }
+  if(typeof MutationObserver!=='undefined') new MutationObserver(refresh).observe(table,{childList:true,subtree:true,characterData:true});
+  window.addEventListener('resize',refresh);
+  refresh();
+}
+
 function init(){
   buildCadenaChips();
   buildCadenaChart();
@@ -1204,10 +1317,13 @@ function init(){
   buildMatrixTable();
   buildHistoricoTable();
   buildHistoricoChart();
+  setupTopTableScroll('historicoScrollTop','historicoScrollBody','historicoTable');
+  setupTopTableScroll('detailScrollTop','detailScrollBody','detailTable');
   renderChequeSummary();
   renderAll();
 
   document.getElementById('searchBox').addEventListener('input', renderTableOnly);
+  document.getElementById('exportDetailBtn').addEventListener('click', exportDetailExcel);
   document.getElementById('resetBtn').addEventListener('click', clearAllFilters);
 
   document.querySelectorAll('.cadena-detail-btn').forEach(btn=>{
@@ -2144,7 +2260,8 @@ function closeFacturaModal(){
 /* ===== Tabla de historico (siempre visible, al final del dashboard) ===== */
 const HISTORICO_COLS = [
   {key:'CREDITO ACS', label:'Crédito ACS'},
-  {key:'TOTAL CHEQUES', label:'Total Cheques'},
+  {key:'CHEQUES POR RETIRAR', label:'Cheques por Retirar'},
+  {key:'CHEQUES EN CARTERA', label:'Cheques en Cartera'},
   {key:'CREDITO DE CONFIANZA', label:'Crédito de Confianza'},
   {key:'CONTADO', label:'Contado'},
   {key:'FUNCIONARIO HAMBURGO', label:'Funcionario Hamburgo'},
@@ -2166,7 +2283,8 @@ const HISTORICO_CHART_GROUPS = [
     title:'Totales',
     items:[
       {key:'TOTAL DEUDA', label:'Total Deuda'},
-      {key:'TOTAL CHEQUES', label:'Total Cheques'}
+      {key:'CHEQUES POR RETIRAR', label:'Cheques por Retirar'},
+      {key:'CHEQUES EN CARTERA', label:'Cheques en Cartera'}
     ]
   },
   {
@@ -2194,9 +2312,9 @@ const HISTORICO_CHART_SERIES = HISTORICO_CHART_GROUPS
   .flatMap(g=>g.items)
   .map((c,i)=>({
     ...c,
-    color:['#165c36','#e49a29','#195b83','#a57c37','#7c5cbf','#e27538','#527e9d','#27956b','#a677c8','#d05d65','#3b8e9e','#757575'][i%12]
+    color:c.key==='CHEQUES EN CARTERA' ? '#b54c87' : ['#165c36','#e49a29','#195b83','#a57c37','#7c5cbf','#e27538','#527e9d','#27956b','#a677c8','#d05d65','#3b8e9e','#757575'][(i>2?i-1:i)%12]
   }));
-const historicoChartSelected = new Set(['TOTAL DEUDA','CREDITO ACS','TOTAL CHEQUES']);
+const historicoChartSelected = new Set(['TOTAL DEUDA','CREDITO ACS','CHEQUES POR RETIRAR','CHEQUES EN CARTERA']);
 function buildHistoricoChart(){
   const controls=document.getElementById('historicoChartControls');
   const canvas=document.getElementById('chartHistorico');
@@ -2246,19 +2364,10 @@ function renderHistoricoChart(){
   const rows=HISTORICO.filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.FECHA||''))
     .sort((a,b)=>a.FECHA.localeCompare(b.FECHA));
   const series=HISTORICO_CHART_SERIES.filter(c=>historicoChartSelected.has(c.key));
-  // Super 9 no tiene histórico previo: mostrar únicamente los valores reales disponibles.
-  // Si el último registro todavía no trae la columna, usar el mismo respaldo
-  // de facturas que ya utiliza la tabla de Histórico de cierres.
-  const ultimo=rows[rows.length-1];
-  const super9Actual=DATA.filter(f=>String(f.CADENA||'').trim().toUpperCase()==='SUPER 9')
-    .reduce((sum,f)=>sum+Number(f.SALDO_DOCU||0),0);
+  // La serie de SUPER 9 usa exclusivamente los valores históricos publicados.
   const getChartValue=(r,key)=>{
     const valor=r[key];
-    if(key==='DEUDA SUPER 9'){
-      if(valor!==undefined && valor!==null && valor!=='' && Number.isFinite(Number(valor)))
-        return Number(valor);
-      return r===ultimo && super9Actual>0 ? super9Actual : null;
-    }
+    if(HISTORICO_CHEQUE_KEYS.has(key) || key==='DEUDA SUPER 9') return Number.isFinite(valor) ? valor : null;
     return Number(valor)||0;
   };
   const datasets=series.map(c=>({
@@ -2340,24 +2449,27 @@ function buildHistoricoTable(){
 
   const rows = [...HISTORICO].sort((a,b)=> b.FECHA.localeCompare(a.FECHA));
 
-  tbody.innerHTML = rows.map(r=>{
+  tbody.innerHTML = rows.map((r,i)=>{
     const esCierre = r.INDICE && r.INDICE.toUpperCase().includes('CIERRE') && !r.INDICE.toUpperCase().includes('NO CIERRE');
     let rowHtml = `<tr${esCierre ? ' style="background:#fff8dc;"' : ''}>`;
     rowHtml += `<td class="row-head">${fechaDMA(r.FECHA)}</td>`;
     rowHtml += `<td>${esCierre ? '<b>CIERRE</b>' : (r.INDICE||'').trim()}</td>`;
     HISTORICO_COLS.forEach(c=>{
-      rowHtml += `<td>${money(r[c.key]||0)}</td><td>${pctBadge(r['VAR_'+c.key]||0)}</td>`;
+      if(HISTORICO_CHEQUE_KEYS.has(c.key)){
+        const amount = r[c.key];
+        const variation = r['VAR_'+c.key];
+        const previous = rows[i+1];
+        const hasAmount = Number.isFinite(amount);
+        const hasVariation = hasAmount && Number.isFinite(variation)
+          && (!previous || Number.isFinite(previous[c.key]));
+        rowHtml += `<td>${hasAmount ? money(amount) : '&mdash;'}</td><td>${hasVariation ? pctBadge(variation) : '&mdash;'}</td>`;
+      } else {
+        rowHtml += `<td>${money(r[c.key]||0)}</td><td>${pctBadge(r['VAR_'+c.key]||0)}</td>`;
+      }
     });
     HISTORICO_SIMPLE_COLS.forEach(c=>{
-      let valor = r[c.key];
-      // La hoja publicada puede demorar en incorporar una columna nueva.
-      // Solo para la fecha más reciente se usa la deuda real de facturas como respaldo.
-      if(c.key==='DEUDA SUPER 9' && (valor===undefined || valor==='') && r===rows[0]){
-        const desdeFacturas = DATA.filter(f=>String(f.CADENA||'').trim().toUpperCase()==='SUPER 9')
-          .reduce((a,f)=>a+Number(f.SALDO_DOCU||0),0);
-        if(desdeFacturas>0) valor=desdeFacturas;
-      }
-      rowHtml += `<td>${valor === undefined || valor === '' ? '&mdash;' : money(valor)}</td>`;
+      const valor = r[c.key];
+      rowHtml += `<td>${valor === undefined || valor === null || valor === '' ? '&mdash;' : money(valor)}</td>`;
     });
     rowHtml += '</tr>';
     return rowHtml;
@@ -2419,17 +2531,15 @@ function buildAvancePagoTable(){
   // Si no existe, mostrar deuda actual de la hoja principal sin inventar un cierre antiguo.
   const currentSuper9 = DATA.filter(r=>String(r.CADENA||'').trim().toUpperCase()==='SUPER 9')
     .reduce((a,r)=>a+Number(r.SALDO_DOCU||0),0);
-  const hasSuper9History = Object.prototype.hasOwnProperty.call(cierreAncla,'DEUDA SUPER 9')
-    && Object.prototype.hasOwnProperty.call(masReciente,'DEUDA SUPER 9')
-    && cierreAncla['DEUDA SUPER 9'] !== '' && masReciente['DEUDA SUPER 9'] !== '';
-  const getCierre = c => c.cadena==='SUPER 9' && !hasSuper9History ? null : Number(cierreAncla[c.dataKey]||0);
-  const getActual = c => c.cadena==='SUPER 9' && !hasSuper9History ? currentSuper9 : Number(masReciente[c.dataKey]||0);
+  const hasSuper9Cierre = Number.isFinite(cierreAncla['DEUDA SUPER 9']);
+  const hasSuper9Actual = Number.isFinite(masReciente['DEUDA SUPER 9']);
+  const getCierre = c => c.cadena==='SUPER 9' && !hasSuper9Cierre ? null : Number(cierreAncla[c.dataKey]||0);
+  const getActual = c => c.cadena==='SUPER 9' && !hasSuper9Actual ? currentSuper9 : Number(masReciente[c.dataKey]||0);
   const cierreTotal = cadenasMap.reduce((a,c)=> a + (getCierre(c)||0), 0);
   const deudaTotalPct = cadenasMap.reduce((a,c)=> a + getActual(c), 0);
 
-  if(!hasSuper9History){
-    sub.textContent += ' · SUPER 9: deuda actual de facturas; cierre histórico no disponible. Total pagado excluye SUPER 9';
-  }
+  if(!hasSuper9Actual) sub.textContent += ' · SUPER 9: deuda actual obtenida de facturas';
+  if(!hasSuper9Cierre) sub.textContent += ' · SUPER 9: cierre histórico no disponible. Total pagado excluye SUPER 9';
 
   const rows = cadenasMap.map(c=>{
     const cierreVal = getCierre(c);
@@ -2640,7 +2750,8 @@ function updateMatrixTable(){
   const hasSel = selM && selC && selM.size===1 && selC.size===1;
 
   let html = '<thead><tr><th class="row-head corner">Morosidad \\ Condición</th>';
-  condiciones.forEach(c=> html += `<th>${c}</th>`);
+  // Cambiar solo la etiqueta visible: los filtros siguen usando CONDICION2 original.
+  condiciones.forEach(c=> html += `<th>${String(c).trim().toUpperCase()==='CHEQUE' ? 'CHEQUE POR RETIRAR' : c}</th>`);
   html += '<th class="total-col">TOTAL</th></tr></thead><tbody>';
 
   morosidades.forEach(m=>{
@@ -2702,8 +2813,7 @@ function severityInfo(m){
   return {color:'transparent', cls:''};
 }
 
-function renderTable(baseRows){
-  updateDetailActiveFilters();
+function getDetailRows(baseRows){
   const q = document.getElementById('searchBox').value.toLowerCase();
   let rows = baseRows;
   if(tableOnlyCadenaFilter){
@@ -2733,6 +2843,14 @@ function renderTable(baseRows){
     return 0;
   });
 
+  return rows;
+}
+
+function renderTable(baseRows){
+  updateDetailActiveFilters();
+  const rows = getDetailRows(baseRows);
+  document.getElementById('exportDetailBtn').disabled = rows.length === 0;
+  document.getElementById('exportDetailCount').textContent = `${rows.length.toLocaleString('es-CL')} facturas para exportar`;
   const cap = rows.slice(0,200);
   const tbody = document.getElementById('tableBody');
   tbody.innerHTML = cap.map(r=>{
@@ -2768,6 +2886,86 @@ function renderTable(baseRows){
   document.getElementById('rowCount').textContent =
     `Mostrando ${cap.length} de ${rows.length} filas (${DATA.length} total)`;
 }
+
+/* Exportación XLSX local: sin enviar datos a terceros ni cargar librerías adicionales. */
+function detailExcelXml(value){
+  return escapeHTML(String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,''));
+}
+function detailExcelDate(value){
+  const str = String(value || '');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
+  const t = Date.parse(str+'T00:00:00Z');
+  if(!Number.isFinite(t) || new Date(t).toISOString().slice(0,10)!==str || str<'1900-03-01') return null;
+  return t/86400000+25569;
+}
+function detailExcelFiles(rows){
+  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const pkg='http://schemas.openxmlformats.org/package/2006/relationships';
+  const decl='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const cols=[
+    ['Cliente',r=>r.CLIENTE||r.NOMBRE_ENT||r.ENTIDAD||'',52,0],
+    ['Comuna',r=>r.COMUNA,23,0], ['Vendedor',r=>r.VENDEDOR,14,0],
+    ['N° Doc',r=>r.NUMERO,15,0], ['Emisión',r=>r.EMISION,15,2],
+    ['Vencimiento',r=>r.PRI_VENCIM,16,2], ['Días morosidad',r=>r.DIAS_MOR,18,0],
+    ['Total',r=>r.TOTAL,19,3], ['Saldo Venc.',r=>r.SALDO_VENC,19,3],
+    ['Morosidad',r=>r.MOROSIDAD,34,0], ['Condición de pago',r=>r.CONDICION,28,0], ['Cadena',r=>r.CADENA,23,0]
+  ];
+  const textCell=(ref,v,style=0)=>`<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${detailExcelXml(v)}</t></is></c>`;
+  const header=cols.map((c,i)=>textCell(String.fromCharCode(65+i)+'1',c[0],1)).join('');
+  const data=rows.map((r,i)=>{
+    const n=i+2;
+    return `<row r="${n}">`+cols.map((c,j)=>{
+      const ref=String.fromCharCode(65+j)+n;
+      let v=c[1](r), style=c[3];
+      if(style===2){const d=detailExcelDate(v); if(d!==null) v=d; else return textCell(ref,v);}
+      if(typeof v==='number' && Number.isFinite(v)) return `<c r="${ref}" s="${style}"><v>${v}</v></c>`;
+      return textCell(ref,v,style===3?3:0);
+    }).join('')+'</row>';
+  }).join('');
+  const end=rows.length+1;
+  const sheet=decl+`<worksheet xmlns="${ns}"><dimension ref="A1:L${end}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${cols.map((c,i)=>`<col min="${i+1}" max="${i+1}" width="${c[2]}" customWidth="1"/>`).join('')}</cols><sheetData><row r="1" ht="23" customHeight="1">${header}</row>${data}</sheetData><autoFilter ref="A1:L${end}"/></worksheet>`;
+  const styles=decl+`<styleSheet xmlns="${ns}"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd-mm-yyyy"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF107C41"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return {
+    '[Content_Types].xml':decl+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+    '_rels/.rels':decl+`<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml':decl+`<workbook xmlns="${ns}" xmlns:r="${rel}"><bookViews><workbookView/></bookViews><sheets><sheet name="Detalle de facturas" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels':decl+`<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+    'xl/styles.xml':styles, 'xl/worksheets/sheet1.xml':sheet
+  };
+}
+/* ZIP sin compresión, formato estándar de los archivos OOXML. */
+function detailExcelZip(files){
+  const enc=new TextEncoder(), parts=[], central=[];
+  const table=Uint32Array.from({length:256},(_,i)=>{let c=i; for(let b=0;b<8;b++) c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);return c>>>0;});
+  let offset=0, cdSize=0;
+  for(const [name,content] of Object.entries(files)){
+    const n=enc.encode(name), data=enc.encode(content);
+    let crc=0xffffffff; for(const b of data) crc=table[(crc^b)&255]^(crc>>>8); crc=(crc^0xffffffff)>>>0;
+    const l=new Uint8Array(30+n.length), lv=new DataView(l.buffer);
+    lv.setUint32(0,0x04034b50,true); lv.setUint16(4,20,true); lv.setUint16(12,33,true); lv.setUint32(14,crc,true); lv.setUint32(18,data.length,true); lv.setUint32(22,data.length,true); lv.setUint16(26,n.length,true); l.set(n,30);
+    const c=new Uint8Array(46+n.length), cv=new DataView(c.buffer);
+    cv.setUint32(0,0x02014b50,true); cv.setUint16(4,20,true); cv.setUint16(6,20,true); cv.setUint16(14,33,true); cv.setUint32(16,crc,true); cv.setUint32(20,data.length,true); cv.setUint32(24,data.length,true); cv.setUint16(28,n.length,true); cv.setUint32(42,offset,true); c.set(n,46);
+    parts.push(l,data); central.push(c); offset+=l.length+data.length; cdSize+=c.length;
+  }
+  const end=new Uint8Array(22), ev=new DataView(end.buffer);
+  ev.setUint32(0,0x06054b50,true); ev.setUint16(8,central.length,true); ev.setUint16(10,central.length,true); ev.setUint32(12,cdSize,true); ev.setUint32(16,offset,true);
+  return new Blob([...parts,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function exportDetailExcel(){
+  const rows=getDetailRows(getFilteredData());
+  if(!rows.length) return;
+  try{
+    if(rows.length>1048575) throw new Error('El resultado excede el límite de filas de Excel. Aplica más filtros.');
+    const blob=detailExcelZip(detailExcelFiles(rows));
+    const url=URL.createObjectURL(blob), a=document.createElement('a');
+    const now=new Date(), stamp=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    a.href=url; a.download=`Detalle_facturas_${stamp}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }catch(err){console.error('Error exportando facturas:',err); alert('No se pudo descargar el Excel. '+(err.message||'Inténtalo nuevamente.'));}
+}
+
 </script>
 </body>
 </html>
